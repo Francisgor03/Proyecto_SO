@@ -85,4 +85,6 @@ void inicializar_senales(void);
  */
 int mostrar_entorno(const char *nombre);
 
+int ejecutar_comando_fs(char *args[]);
+
 #endif /* SHELL_H */

@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "shell.h"
+#include "sistema_archivos.h"
 
 int main(void) {
     char linea[MAX_LINEA];
@@ -10,6 +11,7 @@ int main(void) {
 
     /* Inicializacion de manejadores de senales (Módulo Dupla 3) */
     inicializar_senales();
+    fs_startup("disco_virtual.bin");
 
     /* Bucle interactivo REPL */
     while (1) {
@@ -49,5 +51,6 @@ int main(void) {
         ejecutar_comando(argumentos);
     }
 
+    fs_shutdown();
     return 0;
 }

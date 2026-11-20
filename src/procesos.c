@@ -34,6 +34,10 @@ int ejecutar_builtin(char *args[]) {
         return 2;
     }
 
+    if (ejecutar_comando_fs(args) == 1) {
+        return 1;
+    }
+
     /* Built-in: cd */
     if (strcmp(args[0], "cd") == 0) {
         const char *destino = args[1];

@@ -8,7 +8,7 @@ CC := gcc
 CFLAGS := -Wall -Wextra -std=c11 -pedantic -D_POSIX_C_SOURCE=200809L
 CPPFLAGS := -Iinclude
 TARGET := mi_shell
-SOURCES := src/main.c src/procesos.c src/archivos.c src/senales.c
+SOURCES := src/main.c src/procesos.c src/archivos.c src/senales.c src/sistema_archivos.c
 OBJECTS := $(SOURCES:.c=.o)
 CONCURRENT_TARGET := fase2_concurrente
 CONCURRENT_SOURCES := src/main_concurrente.c src/hilos.c src/sincronizacion.c src/monitor.c
@@ -37,7 +37,7 @@ ANALISIS_SCRIPT := analisis/generar_analisis.py
 EXTRAS_GRAFICOS_SCRIPT := analisis/generar_graficos_extras.py
 PYTHON ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 
-.PHONY: all run concurrent filosofos lectores-escritores peluquero memoria planificador integrada analisis graficos-extras test test-shell test-concurrent test-stress test-fallos test-filosofos test-lectores-escritores test-peluquero test-memoria test-planificador test-integrada test-analisis clean
+.PHONY: all run concurrent filosofos lectores-escritores peluquero memoria planificador integrada analisis graficos-extras test test-shell test-filesystem test-concurrent test-stress test-fallos test-filosofos test-lectores-escritores test-peluquero test-memoria test-planificador test-integrada test-analisis clean
 
 all: $(TARGET) $(CONCURRENT_TARGET) $(FILOSOFOS_TARGET) $(RW_TARGET) $(PELUQUERO_TARGET) $(MEMORIA_TARGET) $(PLANIFICADOR_TARGET) $(INTEGRADA_TARGET)
 
@@ -148,7 +148,7 @@ peluquero: $(PELUQUERO_TARGET)
 run: $(TARGET)
 	./$(TARGET)
 
-test: test-shell test-concurrent test-stress test-fallos test-filosofos test-lectores-escritores test-peluquero test-memoria test-planificador test-integrada test-analisis
+test: test-shell test-filesystem test-concurrent test-stress test-fallos test-filosofos test-lectores-escritores test-peluquero test-memoria test-planificador test-integrada test-analisis
 	@printf "\n[OK] Suite completa: todas las pruebas superadas.\n"
 
 test-shell: $(TARGET)
@@ -157,6 +157,10 @@ test-shell: $(TARGET)
 	printf 'cat < /tmp/mi_shell_entrada.txt > /tmp/mi_shell_salida.txt\nexit\n' | ./$(TARGET)
 	cmp /tmp/mi_shell_entrada.txt /tmp/mi_shell_salida.txt
 	@echo "[OK] Redireccion de entrada y salida"
+
+test-filesystem: $(TARGET)
+	@printf "\n=== SISTEMA DE ARCHIVOS VIRTUAL ===\n"
+	bash tests/test_filesystem.sh ./$(TARGET)
 
 test-concurrent: $(CONCURRENT_TARGET)
 	RUNS=1 bash tests/test_stress_concurrente.sh ./$(CONCURRENT_TARGET) "CONCURRENCIA NORMAL"
@@ -187,7 +191,7 @@ clean:
 	       $(FILOSOFOS_TARGET) $(FILOSOFOS_STRESS_TARGET) $(RW_TARGET) \
 	       $(PELUQUERO_TARGET) $(MEMORIA_TARGET) $(MEMORIA_TEST) \
 	       $(PLANIFICADOR_TARGET) $(PLANIFICADOR_TEST) $(OBJECTS)
-	rm -f $(INTEGRADA_TARGET)
+	rm -f $(INTEGRADA_TARGET) disco_virtual.bin
 
 .PHONY: extras-manuales test-extras-manuales
 

@@ -242,6 +242,39 @@ Los comandos `cd`, `exit`, `entorno`, `crear`, `agregar` y `mostrar` se
 ejecutan directamente dentro del shell. Los comandos `ls`, `pwd`, `echo` y
 `cat` son programas externos que el shell ejecuta mediante un proceso hijo.
 
+## Entrega 4: sistema de archivos virtual
+
+El shell monta automáticamente `disco_virtual.bin`, un contenedor persistente
+con superblock, bitmap de bloques, tabla de 64 i-nodos y región de datos.
+El formato usa bloques de 256 bytes y reserva los primeros 29 bloques para
+metadatos. El usuario inicial es `admin` con contraseña `admin`.
+
+Comandos principales:
+
+```text
+fs_ls [ruta]                       Lista un directorio
+fs_cd [ruta]                       Cambia el directorio actual
+fs_mkdir <ruta>                    Crea un directorio
+fs_touch <ruta>                    Crea un archivo
+fs_write <ruta> <texto>            Sobrescribe un archivo
+fs_cat <ruta>                      Lee un archivo
+fs_stat <ruta>                     Muestra i-nodo, tamaño, bloques y modo
+fs_rm <ruta>                       Elimina archivos/directorios vacíos
+fs_chmod <ruta> <modo-octal>       Cambia permisos del propietario
+fs_adduser <usuario> <clave>       Crea usuarios (solo admin)
+fs_login <usuario> <clave>         Autentica la sesión
+fs_mount <contenedor>              Monta otro contenedor
+fs_umount                          Sincroniza y desmonta
+```
+
+Los archivos usan bloques directos y los directorios almacenan entradas
+nombre-i-nodo. La protección aplica propietario y bits estilo UNIX; `admin`
+puede administrar el disco. Para validar la Entrega 4:
+
+```sh
+make test-filesystem
+```
+
 ## 4. Redirecciones
 
 Se admiten redirecciones de entrada y salida mediante `<` y `>`. En la
