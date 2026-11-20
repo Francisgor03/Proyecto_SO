@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <string.h>
 #include "shell.h"
+#include "sistema_archivos.h"
 
 int parsear_linea(char *linea, char *args[]) {
     int i = 0;

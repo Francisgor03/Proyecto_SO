@@ -245,9 +245,10 @@ ejecutan directamente dentro del shell. Los comandos `ls`, `pwd`, `echo` y
 ## Entrega 4: sistema de archivos virtual
 
 El shell monta automáticamente `disco_virtual.bin`, un contenedor persistente
-con superblock, bitmap de bloques, tabla de 64 i-nodos y región de datos.
+con superbloque, mapa de bits, tabla de 64 i-nodos y región de datos.
 El formato usa bloques de 256 bytes y reserva los primeros 29 bloques para
-metadatos. El usuario inicial es `admin` con contraseña `admin`.
+metadatos. Al iniciar o montar un disco hay que autenticarse con `fs_login`.
+Un disco nuevo incluye el usuario de demostración `admin` con clave `admin`.
 
 Comandos principales:
 
@@ -263,17 +264,22 @@ fs_rm <ruta>                       Elimina archivos/directorios vacíos
 fs_chmod <ruta> <modo-octal>       Cambia permisos del propietario
 fs_adduser <usuario> <clave>       Crea usuarios (solo admin)
 fs_login <usuario> <clave>         Autentica la sesión
+fs_whoami                          Muestra el usuario actual
+fs_logout                          Cierra la sesión
 fs_mount <contenedor>              Monta otro contenedor
 fs_umount                          Sincroniza y desmonta
 ```
 
 Los archivos usan bloques directos y los directorios almacenan entradas
-nombre-i-nodo. La protección aplica propietario y bits estilo UNIX; `admin`
-puede administrar el disco. Para validar la Entrega 4:
+nombre-i-nodo. La protección aplica los bits de propietario y de otros.
+`admin` puede administrar el disco. Para validar la Entrega 4:
 
 ```sh
 make test-filesystem
 ```
+
+Consulta la [guía de la entrega 4](docs/entrega4_filesystem.md) para la
+demostración integrada desde el shell.
 
 ## 4. Redirecciones
 

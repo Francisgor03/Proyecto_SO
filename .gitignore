@@ -1,4 +1,5 @@
 mi_shell
+disco_virtual.bin
 *.o
 
 fase2_concurrente

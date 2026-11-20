@@ -97,6 +97,8 @@ src/%.o: src/%.c
 	@printf "[COMPILAR] %s\n" "$@"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
+src/main.o src/procesos.o src/sistema_archivos.o: include/sistema_archivos.h
+
 $(CONCURRENT_TARGET): $(CONCURRENT_SOURCES) $(CONCURRENT_HEADERS)
 	@printf "[COMPILAR] %s\n" "$@"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread $(CONCURRENT_SOURCES) -o $@
@@ -191,7 +193,7 @@ clean:
 	       $(FILOSOFOS_TARGET) $(FILOSOFOS_STRESS_TARGET) $(RW_TARGET) \
 	       $(PELUQUERO_TARGET) $(MEMORIA_TARGET) $(MEMORIA_TEST) \
 	       $(PLANIFICADOR_TARGET) $(PLANIFICADOR_TEST) $(OBJECTS)
-	rm -f $(INTEGRADA_TARGET) disco_virtual.bin
+	rm -f $(INTEGRADA_TARGET)
 
 .PHONY: extras-manuales test-extras-manuales
 
