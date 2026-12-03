@@ -71,9 +71,14 @@ static int write_metadata(void) {
     return 0;
 }
 
+static int read_inode_record(uint32_t number, fs_inode_t *inode) {
+    if (number >= FS_INODE_COUNT) return -1;
+    return io_full(g_fs.fd, inode, sizeof(*inode),
+        FS_INODE_OFFSET + (off_t)number * sizeof(*inode), 0);
+}
+
 static int read_inode(uint32_t number, fs_inode_t *inode) {
-    if (number >= FS_INODE_COUNT || io_full(g_fs.fd, inode, sizeof(*inode),
-        FS_INODE_OFFSET + (off_t)number * sizeof(*inode), 0) == -1) {
+    if (read_inode_record(number, inode) == -1) {
         return -1;
     }
     if (inode->used && (inode->blocks > FS_MAX_DIRECT ||
@@ -97,8 +102,8 @@ static int write_inode(uint32_t number, const fs_inode_t *inode) {
     return 0;
 }
 
-static int bit_get(uint32_t block) {
-    return (g_fs.bitmap[block / 8u] >> (block % 8u)) & 1u;
+static int bit_get(const unsigned char *bitmap, uint32_t block) {
+    return (bitmap[block / 8u] >> (block % 8u)) & 1u;
 }
 
 static void bit_set(uint32_t block, int value) {
@@ -111,7 +116,7 @@ static void bit_set(uint32_t block, int value) {
 
 static int allocate_block(void) {
     for (uint32_t block = FS_DATA_START; block < FS_BLOCK_COUNT; block++) {
-        if (!bit_get(block)) {
+        if (!bit_get(g_fs.bitmap, block)) {
             unsigned char zero[FS_BLOCK_SIZE] = {0};
             if (io_full(g_fs.fd, zero, sizeof(zero), block_offset(block), 1) == -1) {
                 perror("filesystem bloque");
@@ -468,7 +473,10 @@ static int write_file(const char *path, const char *text) {
     inode.size = (uint32_t)length;
     inode.modified = (uint64_t)time(NULL);
     if (write_inode(number, &inode) == -1) goto restore_bitmap;
-    return write_metadata();
+    if (write_metadata() == -1) return -1;
+    printf("Archivo escrito: %s (%zu bytes, %zu bloque%s de datos)\n",
+        path, length, needed, needed == 1 ? "" : "s");
+    return 0;
 
 restore_bitmap:
     memcpy(g_fs.bitmap, previous_bitmap, sizeof(previous_bitmap));
@@ -511,7 +519,158 @@ static void print_stat(const char *path) {
         inode.blocks, inode.uid, inode.mode);
 }
 
-static int list_dir(const char *path) {
+static void print_disk_usage(void) {
+    uint32_t free_blocks = 0, free_inodes = 0;
+    for (uint32_t block = FS_DATA_START; block < FS_BLOCK_COUNT; block++) {
+        if (!bit_get(g_fs.bitmap, block)) free_blocks++;
+    }
+    for (uint32_t number = 0; number < FS_INODE_COUNT; number++) {
+        fs_inode_t inode;
+        if (read_inode_record(number, &inode) == -1) {
+            fprintf(stderr, "fs_df: no se pudo leer el i-nodo %u\n", number);
+            return;
+        }
+        if (!inode.used) free_inodes++;
+    }
+
+    const uint32_t data_blocks = FS_BLOCK_COUNT - FS_DATA_START;
+    printf("Bloques de datos (%u bytes): total=%u usados=%u libres=%u\n",
+        FS_BLOCK_SIZE, data_blocks, data_blocks - free_blocks, free_blocks);
+    printf("I-nodos: total=%u usados=%u libres=%u\n",
+        FS_INODE_COUNT, FS_INODE_COUNT - free_inodes, free_inodes);
+}
+
+static void check_disk_allocation(void) {
+    unsigned char bitmap[FS_BITMAP_BYTES];
+    if (io_full(g_fs.fd, bitmap, sizeof(bitmap), FS_BITMAP_OFFSET, 0) == -1) {
+        fprintf(stderr, "fs_check: no se pudo leer el mapa de bits\n");
+        return;
+    }
+
+    // Cero indica sin referencia. Los demás valores son el número de i-nodo más uno.
+    uint32_t owners[FS_BLOCK_COUNT] = {0};
+    uint32_t issues = 0;
+    for (uint32_t number = 0; number < FS_INODE_COUNT; number++) {
+        fs_inode_t inode;
+        if (read_inode_record(number, &inode) == -1) {
+            fprintf(stderr, "fs_check: no se pudo leer el i-nodo %u\n", number);
+            return;
+        }
+        if (!inode.used) continue;
+
+        if (inode.blocks > FS_MAX_DIRECT ||
+            inode.blocks != (inode.size + (uint64_t)FS_BLOCK_SIZE - 1u) / FS_BLOCK_SIZE) {
+            printf("fs_check: i-nodo %u con tamano o cantidad de bloques incoherente\n", number);
+            issues++;
+        }
+        for (uint32_t i = 0; i < inode.blocks && i < FS_MAX_DIRECT; i++) {
+            uint32_t block = inode.direct[i];
+            if (block < FS_DATA_START || block >= FS_BLOCK_COUNT) {
+                printf("fs_check: i-nodo %u referencia el bloque invalido %u\n", number, block);
+                issues++;
+                continue;
+            }
+            if (owners[block]) {
+                printf("fs_check: bloque %u con referencia duplicada (i-nodos %u y %u)\n",
+                    block, owners[block] - 1u, number);
+                issues++;
+            } else {
+                owners[block] = number + 1u;
+            }
+        }
+    }
+
+    for (uint32_t block = 0; block < FS_BLOCK_COUNT; block++) {
+        int marked = bit_get(bitmap, block);
+        if (block < FS_DATA_START) {
+            if (marked) continue;
+            printf("fs_check: bloque reservado %u marcado libre\n", block);
+        } else if (owners[block] && !marked) {
+            printf("fs_check: bloque %u referenciado por i-nodo %u pero marcado libre\n",
+                block, owners[block] - 1u);
+        } else if (!owners[block] && marked) {
+            printf("fs_check: bloque %u marcado ocupado sin referencia\n", block);
+        } else {
+            continue;
+        }
+        issues++;
+    }
+
+    if (issues == 0) {
+        puts("fs_check: asignacion de bloques consistente");
+    } else {
+        printf("fs_check: inconsistencias detectadas=%u\n", issues);
+    }
+}
+
+static void print_block_map(void) {
+    // Cada referencia guarda el número de i-nodo más uno. Cero indica que no hay referencias.
+    uint32_t owners[FS_BLOCK_COUNT] = {0};
+    for (uint32_t number = 0; number < FS_INODE_COUNT; number++) {
+        fs_inode_t inode;
+        if (read_inode(number, &inode) == -1) {
+            fprintf(stderr, "fs_mapa: i-nodo %u ilegible o invalido; ejecute fs_check\n", number);
+            return;
+        }
+        if (!inode.used) continue;
+        for (uint32_t i = 0; i < inode.blocks; i++) {
+            uint32_t block = inode.direct[i];
+            owners[block] = owners[block] ? UINT32_MAX : number + 1u;
+        }
+    }
+
+    enum { BLOCKS_PER_ROW = 16 };
+    printf("Mapa del disco: %u bloques de %u bytes\n", FS_BLOCK_COUNT, FS_BLOCK_SIZE);
+    puts("R = reservado, . = libre, numero = i-nodo, ! = inconsistencia");
+    printf("    ");
+    for (unsigned column = 0; column < BLOCKS_PER_ROW; column++) printf(" +%02u", column);
+    for (uint32_t block = 0; block < FS_BLOCK_COUNT; block++) {
+        if (block % BLOCKS_PER_ROW == 0) printf("\n%03u:", block);
+        int marked = bit_get(g_fs.bitmap, block);
+        if (block < FS_DATA_START) {
+            printf("  %c ", marked ? 'R' : '!');
+        } else if (owners[block] == UINT32_MAX || marked != (owners[block] != 0)) {
+            printf("  ! ");
+        } else if (marked) {
+            printf("  %02u", owners[block] - 1u);
+        } else {
+            printf("  . ");
+        }
+    }
+    putchar('\n');
+}
+
+static void print_long_entry(const fs_dirent_t *entry, const fs_inode_t *inode) {
+    const char *suffix = inode->type == FS_TYPE_DIR ? "/" : "";
+    char permissions[11] = "----------";
+    if (inode->type == FS_TYPE_DIR) permissions[0] = 'd';
+    for (unsigned bit = 0; bit < 9; bit++) {
+        if (inode->mode & (1u << (8u - bit))) permissions[bit + 1u] = "rwx"[bit % 3u];
+    }
+
+    char owner[sizeof(g_fs.users[0].name)];
+    snprintf(owner, sizeof(owner), "%u", inode->uid);
+    for (size_t i = 0; i < FS_MAX_USERS; i++) {
+        if (g_fs.users[i].used && g_fs.users[i].uid == inode->uid) {
+            snprintf(owner, sizeof(owner), "%.*s", (int)sizeof(owner) - 1, g_fs.users[i].name);
+            break;
+        }
+    }
+
+    char modified[24];
+    time_t timestamp = (time_t)inode->modified;
+    struct tm utc;
+    if (!gmtime_r(&timestamp, &utc) ||
+        strftime(modified, sizeof(modified), "%Y-%m-%d %H:%M", &utc) == 0) {
+        strcpy(modified, "-");
+    }
+
+    printf("%3u %-10s %04o %-23s %5u %6u %3u %-19s %.*s%s\n",
+        entry->inode, permissions, inode->mode, owner, inode->gid, inode->size,
+        inode->blocks, modified, (int)sizeof(entry->name), entry->name, suffix);
+}
+
+static int list_dir(const char *path, int long_format) {
     uint32_t number;
     fs_inode_t dir;
     fs_dirent_t entries[FS_DIR_ENTRIES];
@@ -521,16 +680,26 @@ static int list_dir(const char *path) {
         fprintf(stderr, "Filesystem: no se puede listar\n");
         return -1;
     }
+    if (long_format) {
+        puts("INO PERMISOS   MODO DUENO                     GID  BYTES BLQ MODIFICADO (UTC)    NOMBRE");
+    }
     size_t count = dir.size / sizeof(fs_dirent_t);
+    int has_entries = 0;
     for (size_t i = 0; i < count; i++) {
         fs_inode_t entry;
         if (strncmp(entries[i].name, ".", sizeof(entries[i].name)) == 0 ||
             strncmp(entries[i].name, "..", sizeof(entries[i].name)) == 0) continue;
+        has_entries = 1;
         if (read_inode(entries[i].inode, &entry) == 0 && entry.used) {
-            printf("%.*s%s\n", (int)sizeof(entries[i].name), entries[i].name,
-                entry.type == FS_TYPE_DIR ? "/" : "");
+            if (long_format) {
+                print_long_entry(&entries[i], &entry);
+            } else {
+                printf("%.*s%s\n", (int)sizeof(entries[i].name), entries[i].name,
+                    entry.type == FS_TYPE_DIR ? "/" : "");
+            }
         }
     }
+    if (!has_entries) printf("Directorio vacio: %s\n", path);
     return 0;
 }
 
@@ -630,13 +799,80 @@ void fs_shutdown(void) {
     }
 }
 
+static int matches_container(const char *path, const struct stat *mounted) {
+    struct stat named;
+    return lstat(path, &named) == 0 && S_ISREG(named.st_mode) &&
+        named.st_dev == mounted->st_dev && named.st_ino == mounted->st_ino;
+}
+
+static void reset_disk(const char *path) {
+    fs_state_t previous = g_fs;
+    struct stat mounted;
+    if (fstat(previous.fd, &mounted) == -1 || !matches_container(path, &mounted)) {
+        fprintf(stderr, "fs_reset: indique la ruta del disco montado\n");
+        return;
+    }
+
+    unsigned char snapshot[FS_BLOCK_COUNT * FS_BLOCK_SIZE];
+    if (mounted.st_size != (off_t)sizeof(snapshot) ||
+        io_full(previous.fd, snapshot, sizeof(snapshot), 0, 0) == -1) {
+        fprintf(stderr, "fs_reset: no se pudo leer el disco para hacer el respaldo\n");
+        return;
+    }
+
+    char backup[FS_MAX_LINE + sizeof(".bak.XXXXXX")];
+    char fresh[FS_MAX_LINE + sizeof(".nuevo.XXXXXX")];
+    snprintf(backup, sizeof(backup), "%s.bak.XXXXXX", path);
+    snprintf(fresh, sizeof(fresh), "%s.nuevo.XXXXXX", path);
+    int backup_fd = mkstemp(backup);
+    if (backup_fd == -1) {
+        perror("fs_reset: no se pudo crear el respaldo");
+        return;
+    }
+    int saved = io_full(backup_fd, snapshot, sizeof(snapshot), 0, 1) == 0 &&
+        fsync(backup_fd) == 0;
+    if (close(backup_fd) == -1) saved = 0;
+    if (!saved) {
+        unlink(backup);
+        fprintf(stderr, "fs_reset: no se pudo guardar el respaldo\n");
+        return;
+    }
+
+    // Preparar una imagen nueva antes de reemplazar la entrada del contenedor.
+    int fd = mkstemp(fresh);
+    if (fd == -1) {
+        perror("fs_reset: no se pudo crear el disco nuevo");
+        fprintf(stderr, "Respaldo anterior: %s\n", backup);
+        return;
+    }
+    int prepared = initialize_disk(fd) == 0;
+    // DrvFs no permite reabrir el destino si el temporal sigue abierto al renombrarlo.
+    if (close(fd) == -1) prepared = 0;
+    if (!prepared || !matches_container(path, &mounted) || rename(fresh, path) == -1) {
+        g_fs = previous;
+        unlink(fresh);
+        fprintf(stderr, "fs_reset: no se pudo reemplazar el disco montado\n");
+        fprintf(stderr, "Respaldo anterior: %s\n", backup);
+        return;
+    }
+
+    close(previous.fd);
+    g_fs.fd = open(path, O_RDWR | O_CLOEXEC);
+    g_fs.mounted = g_fs.fd >= 0;
+    g_fs.uid = FS_UID_GUEST;
+    g_fs.cwd = g_fs.sb.root_inode;
+    printf("Disco reiniciado: %s (%s)\n", path, g_fs.mounted
+        ? "inicie sesion con fs_login" : "vuelva a montar con fs_mount");
+    printf("Respaldo anterior: %s\n", backup);
+}
+
 static int fs_builtin(char *args[]) {
     if (!args || !args[0] || strncmp(args[0], "fs_", 3) != 0) return 0;
     if (strcmp(args[0], "fs_mount") == 0) {
         if (!args[1]) {
             fprintf(stderr, "Uso: fs_mount <contenedor>\n");
-        } else {
-            fs_startup(args[1]);
+        } else if (fs_startup(args[1]) == 0) {
+            printf("Filesystem montado: %s (inicie sesion con fs_login)\n", args[1]);
         }
         return 1;
     }
@@ -681,14 +917,49 @@ static int fs_builtin(char *args[]) {
         fprintf(stderr, "Filesystem: inicie sesion con fs_login\n");
         return 1;
     }
+    if (strcmp(args[0], "fs_reset") == 0) {
+        if (g_fs.uid != FS_UID_ADMIN) {
+            fprintf(stderr, "fs_reset: solo admin puede reiniciar el disco\n");
+        } else if (!args[1] || args[2]) {
+            fprintf(stderr, "Uso: fs_reset <contenedor_montado>\n");
+        } else {
+            reset_disk(args[1]);
+        }
+        return 1;
+    }
+    if (strcmp(args[0], "fs_df") == 0) {
+        if (args[1]) fprintf(stderr, "Uso: fs_df\n");
+        else print_disk_usage();
+        return 1;
+    }
+    if (strcmp(args[0], "fs_mapa") == 0) {
+        if (args[1]) fprintf(stderr, "Uso: fs_mapa\n");
+        else print_block_map();
+        return 1;
+    }
+    if (strcmp(args[0], "fs_check") == 0) {
+        if (args[1]) fprintf(stderr, "Uso: fs_check\n");
+        else check_disk_allocation();
+        return 1;
+    }
     if (!args[1] && (strcmp(args[0], "fs_mkdir") == 0 ||
         strcmp(args[0], "fs_touch") == 0 || strcmp(args[0], "fs_cat") == 0 ||
         strcmp(args[0], "fs_rm") == 0)) {
         fprintf(stderr, "Uso: %s <ruta>\n", args[0]);
         return 1;
     }
-    if (strcmp(args[0], "fs_mkdir") == 0) { create_node(args[1], FS_TYPE_DIR, FS_MODE_DEFAULT_DIR); return 1; }
-    if (strcmp(args[0], "fs_touch") == 0) { create_node(args[1], FS_TYPE_FILE, FS_MODE_DEFAULT_FILE); return 1; }
+    if (strcmp(args[0], "fs_mkdir") == 0) {
+        if (create_node(args[1], FS_TYPE_DIR, FS_MODE_DEFAULT_DIR) == 0) {
+            printf("Directorio creado: %s\n", args[1]);
+        }
+        return 1;
+    }
+    if (strcmp(args[0], "fs_touch") == 0) {
+        if (create_node(args[1], FS_TYPE_FILE, FS_MODE_DEFAULT_FILE) == 0) {
+            printf("Archivo vacio creado: %s\n", args[1]);
+        }
+        return 1;
+    }
     if (strcmp(args[0], "fs_write") == 0) {
         if (!args[1] || !args[2]) {
             fprintf(stderr, "Uso: fs_write <ruta> <texto>\n");
@@ -703,18 +974,30 @@ static int fs_builtin(char *args[]) {
         return 1;
     }
     if (strcmp(args[0], "fs_cat") == 0) { read_file(args[1]); return 1; }
-    if (strcmp(args[0], "fs_ls") == 0) { list_dir(args[1] ? args[1] : "."); return 1; }
-    if (strcmp(args[0], "fs_stat") == 0) { print_stat(args[1] ? args[1] : "."); return 1; }
-    if (strcmp(args[0], "fs_cd") == 0) {
-        uint32_t number;
-        fs_inode_t inode;
-        if (resolve_path(args[1] ? args[1] : "/", &number) == -1 ||
-            read_inode(number, &inode) == -1 || inode.type != FS_TYPE_DIR || !check_mode(&inode, 1)) {
-            fprintf(stderr, "Filesystem: directorio no accesible\n");
-        } else g_fs.cwd = number;
+    if (strcmp(args[0], "fs_ls") == 0) {
+        int long_format = args[1] && strcmp(args[1], "-l") == 0;
+        const char *path = args[long_format ? 2 : 1];
+        list_dir(path ? path : ".", long_format);
         return 1;
     }
-    if (strcmp(args[0], "fs_rm") == 0) { remove_node(args[1]); return 1; }
+    if (strcmp(args[0], "fs_stat") == 0) { print_stat(args[1] ? args[1] : "."); return 1; }
+    if (strcmp(args[0], "fs_cd") == 0) {
+        const char *path = args[1] ? args[1] : "/";
+        uint32_t number;
+        fs_inode_t inode;
+        if (resolve_path(path, &number) == -1 ||
+            read_inode(number, &inode) == -1 || inode.type != FS_TYPE_DIR || !check_mode(&inode, 1)) {
+            fprintf(stderr, "Filesystem: directorio no accesible\n");
+        } else {
+            g_fs.cwd = number;
+            printf("Directorio seleccionado: %s (i-nodo %u)\n", path, number);
+        }
+        return 1;
+    }
+    if (strcmp(args[0], "fs_rm") == 0) {
+        if (remove_node(args[1]) == 0) printf("Entrada eliminada: %s\n", args[1]);
+        return 1;
+    }
     if (strcmp(args[0], "fs_chmod") == 0) {
         uint32_t number;
         fs_inode_t inode;
@@ -729,7 +1012,9 @@ static int fs_builtin(char *args[]) {
             fprintf(stderr, "Filesystem: chmod denegado\n");
         } else {
             inode.mode = (uint32_t)strtoul(args[2], NULL, 8);
-            if (write_inode(number, &inode) == 0) write_metadata();
+            if (write_inode(number, &inode) == 0 && write_metadata() == 0) {
+                printf("Permisos actualizados: %s (modo %04o)\n", args[1], inode.mode);
+            }
         }
         return 1;
     }

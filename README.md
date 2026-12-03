@@ -253,13 +253,16 @@ Un disco nuevo incluye el usuario de demostración `admin` con clave `admin`.
 Comandos principales:
 
 ```text
-fs_ls [ruta]                       Lista un directorio
+fs_ls [-l] [ruta]                  Lista un directorio. -l muestra sus metadatos
 fs_cd [ruta]                       Cambia el directorio actual
 fs_mkdir <ruta>                    Crea un directorio
 fs_touch <ruta>                    Crea un archivo
 fs_write <ruta> <texto>            Sobrescribe un archivo
 fs_cat <ruta>                      Lee un archivo
 fs_stat <ruta>                     Muestra i-nodo, tamaño, bloques y modo
+fs_df                              Muestra bloques de datos e i-nodos usados y libres
+fs_mapa                            Muestra los bloques del disco y sus i-nodos
+fs_check                           Comprueba la asignación de bloques sin modificar el disco
 fs_rm <ruta>                       Elimina archivos/directorios vacíos
 fs_chmod <ruta> <modo-octal>       Cambia permisos del propietario
 fs_adduser <usuario> <clave>       Crea usuarios (solo admin)
